@@ -1,87 +1,113 @@
-> [!WARNING]
-> **No other official website exists** for this project besides this GitHub repository (github.com/nefarius/DsHidMini) and sites hosted on `*.nefarius.at` (e.g. docs.nefarius.at, discord.nefarius.at).
->
-> **Anyone claiming otherwise is a scammer and a fraud.** Do not trust other websites, download links, or people claiming to represent this project. Please be wary and only use the sources listed above.
+# DsHidMini — Bluetooth rumble fix (DualShock 3)
+
+A one-line patch to [**nefarius/DsHidMini**](https://github.com/nefarius/DsHidMini) that makes
+**DualShock 3 / SIXAXIS rumble work over Bluetooth**, plus a ready-to-install prebuilt driver so
+you don't have to set up the WDK/EWDK yourself.
+
+> This is **not** a separate driver. All the hard work is [Nefarius'](https://github.com/nefarius)
+> DsHidMini. This repo only carries a small fix on top of it and a convenience build. The proper
+> home for the fix is the upstream pull request — see below.
+
+## The problem
+
+DS3 rumble works over USB but has **never** worked over Bluetooth with DsHidMini. LED changes are
+applied over BT, but the motors never actuate wirelessly. This is a long-standing, previously
+unresolved issue:
+
+- Discussion: [nefarius/DsHidMini#97](https://github.com/nefarius/DsHidMini/discussions/97)
+- Issue: [nefarius/DsHidMini#4](https://github.com/nefarius/DsHidMini/issues/4)
+
+## Root cause
+
+On Bluetooth the output report (LED + rumble) is sent over the HID **control** channel
+(`IOCTL_BTHPS3_HID_CONTROL_WRITE`, `0x52` = SET_REPORT|Output). The DS3 firmware honours LED state
+from a control-channel Set_Report but **ignores the rumble bytes** delivered that way. Over USB the
+same report is written to the **interrupt OUT** endpoint — which is exactly why rumble works wired.
+
+## The fix
+
+Send the Bluetooth output report over the HID **interrupt** channel
+(`IOCTL_BTHPS3_HID_INTERRUPT_WRITE`, `0xA2` = DATA|Output), mirroring the USB path. Three lines:
+
+| File | Change |
+|------|--------|
+| `driver/Device.c` | output writer module IOCTL → `IOCTL_BTHPS3_HID_INTERRUPT_WRITE` |
+| `driver/OutputReport.c` | send-call IOCTL → `IOCTL_BTHPS3_HID_INTERRUPT_WRITE` |
+| `driver/Ds3.c` | `G_Ds3BthHidOutputReport[0]` `0x52` → `0xA2` |
+
+See [`dshidmini-bt-rumble.patch`](dshidmini-bt-rumble.patch).
+
+**Verified on real hardware** (SIXAXIS over BthPS3, XInput mode): rumble now actuates over
+Bluetooth, LED state is unaffected. A single output report runs the motor for ~1 s (the DS3
+duration byte); games that stream rumble refresh it and sustain continuous vibration (confirmed 6 s).
+
+## Upstream
+
+Pull request: **[nefarius/DsHidMini#460](https://github.com/nefarius/DsHidMini/pull/460)** — please
+👍 there so it lands in an official, Microsoft-signed release. Once it does, you won't need any of
+the test-signing steps below.
 
 ---
 
-# <img src="assets/FireShock.png" align="left" alt="DsHidMini logo" />DsHidMini
+## ⚠️ Security warning — read before installing the prebuilt driver
 
-[![Build status](https://github.com/nefarius/DsHidMini/actions/workflows/build.yml/badge.svg)](https://github.com/nefarius/DsHidMini/actions/workflows/build.yml) [![GitHub All Releases](https://img.shields.io/github/downloads/nefarius/DsHidMini/total)](https://somsubhra.github.io/github-release-stats/?username=nefarius&repository=DsHidMini) ![GitHub issues](https://img.shields.io/github/issues/nefarius/DsHidMini) [![Discord](https://img.shields.io/discord/346756263763378176.svg)](https://discord.nefarius.at/) [![Website](https://img.shields.io/website-up-down-green-red/https/docs.nefarius.at.svg?label=docs.nefarius.at)](https://docs.nefarius.at/)
+The release binary is **test-signed with a self-signed certificate**, not signed by Microsoft.
+To use it you must:
 
-Virtual HID Mini user-mode driver for Sony DualShock 3 controllers on Windows 10/11.
+1. Trust the included certificate (import it into your machine's trusted stores), and
+2. Enable Windows **Test Signing** mode (`bcdedit /set testsigning on` — leaves a "Test Mode"
+   desktop watermark and lowers a driver-signing security boundary system-wide).
 
-## Version 3 (Stable)
+Trusting the certificate means your machine will accept **anything** signed by that cert's private
+key. Only do this if you understand and accept that risk. If you'd rather not: build it yourself and
+sign with your own cert (see below), or wait for the upstream PR to ship an officially signed build.
 
-Version 3 is the current stable release. Get the latest build from [releases](https://github.com/nefarius/DsHidMini/releases). Highlights: new installer and configuration app, **ARM64** and **Windows 11** support, LED/dead-zone/rumble customization, Xbox One emulation, and more. Support and updates on [Discord](https://discord.nefarius.at/) or [Mastodon](https://fosstodon.org/@Nefarius).
+Use at your own risk. Provided as-is, no warranty.
 
-## Repository activity
+## Install (prebuilt)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://ghstats.api.nefarius.systems/widgets/github/nefarius/DsHidMini/changes/latest?foregroundColour=%23C4D1DE&maxCommits=10">
-  <source media="(prefers-color-scheme: light)" srcset="https://ghstats.api.nefarius.systems/widgets/github/nefarius/DsHidMini/changes/latest?maxCommits=10">
-  <img alt="Repository activity" src="https://ghstats.api.nefarius.systems/widgets/github/nefarius/DsHidMini/changes/latest?maxCommits=10">
-</picture>
+Download the zip from [Releases](../../releases), extract, then in an **elevated PowerShell**:
 
-## Summary
+```powershell
+# 1. trust the test certificate
+Import-Certificate -FilePath .\DsHidMiniTest.cer -CertStoreLocation Cert:\LocalMachine\Root
+Import-Certificate -FilePath .\DsHidMiniTest.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
 
-DsHidMini is a self-contained [user-mode driver](https://docs.microsoft.com/en-us/windows-hardware/drivers/wdf/overview-of-the-umdf) for Windows 10/11 that presents Sony DualShock 3 controllers as configurable, standard-compliant HID devices. Games and apps can use [DirectInput](https://docs.microsoft.com/en-us/previous-versions/windows/desktop/ee416842(v=vs.85)), [Raw Input](https://docs.microsoft.com/en-us/windows/win32/inputdev/raw-input), the [HID API](https://docs.microsoft.com/en-us/windows-hardware/drivers/hid/introduction-to-hid-concepts), or XInput (via the optional [XInput Bridge](XInputBridge/README.md)). The driver supports **USB** and **Bluetooth** (with [BthPS3](https://github.com/nefarius/BthPS3)); a configuration app lets you tune modes and behavior. Full documentation: [docs.nefarius.at/projects/DsHidMini](https://docs.nefarius.at/projects/DsHidMini/).
+# 2. enable test signing (requires Secure Boot to be OFF), then REBOOT
+bcdedit /set testsigning on
+```
 
-## Features
+After rebooting (you'll see the "Test Mode" watermark), install the driver:
 
-- **Bluetooth** with [BthPS3](https://github.com/nefarius/BthPS3) (v2.0.144+); auto-pairing and idle disconnect (5 min); quick disconnect: **L1 + R1 + PS** for 1+ second
-- **HID modes:** single Gamepad (including pressure-sensitive buttons), split/multi device, Sony sixaxis emulation, **DualShock 4** (for [DS4Windows](https://github.com/Ryochan7/DS4Windows)), **Xbox / XInput** for modern games
-- **Rumble** exposed as Force Feedback
-- **LED** indicates battery (wired: charging 1–4; wireless: 4 = full, 1 = low)
-- **Compatibility:** [PCSX2](https://pcsx2.net/), [RPCS3](https://rpcs3.net/), [DS4Windows](https://github.com/Ryochan7/DS4Windows) (v2.2.10+), [RetroArch](https://www.retroarch.com/), [x360ce](https://www.x360ce.com/), [Dolphin](https://dolphin-emu.org/), [DuckStation](https://github.com/stenzek/duckstation); see [issue #40](https://github.com/nefarius/DsHidMini/issues/40) for XInput/DS4 notes
+```powershell
+pnputil /add-driver .\dshidmini.inf /install
+```
 
-## What's missing
+Then re-pair the controller: plug it in over **USB** for a few seconds (BthPS3 rewrites the host
+address), unplug, press the **PS** button to reconnect over Bluetooth, and rumble will work.
 
-See the [issue tracker](https://github.com/nefarius/DsHidMini/issues) for known bugs and in-progress work. Not currently supported (contributions welcome where noted):
+## Revert
 
-- **Motion (SIXAXIS)** — gyro/accelerometer ([#217](https://github.com/nefarius/DsHidMini/issues/217))
-- **Navigation Controller** — mostly done ([#48](https://github.com/nefarius/DsHidMini/issues/48))
-- **Motion Controller** — not in scope
+```powershell
+# restore the official driver first (Nefarius updater), THEN turn test signing off + reboot
+bcdedit /set testsigning off
+```
+(Do not turn test signing off while the test-signed driver is still the active one, or the device
+may fail to start until you reinstall the official package.)
 
-## Repository layout
+## Build from source
 
-| Path | Description |
-|------|--------------|
-| [driver/](driver/README.md) | UMDF driver: HID modes, USB/Bth, config, build (WDK, DMF) |
-| [XInputBridge/](XInputBridge/README.md) | XInput proxy DLL (`XInput1_3.dll`), extended API for DS3 pressure data |
-| [setup/](setup/README.md) | MSI installer (WixSharp), release packaging |
-| [ControlApp/](ControlApp/) | Configuration app (WPF) |
-| [docs/](docs/README.md) | R&D notes; official docs at [docs.nefarius.at](https://docs.nefarius.at/projects/DsHidMini/) |
+Requires the EWDK (self-contained; no Visual Studio integration needed). From an EWDK build prompt:
 
-For **how the driver works** (UMDF, DMF, config) and **build prerequisites** (Visual Studio, WDK, DMF), see [driver/README.md](driver/README.md). For the XInput Bridge build, see [XInputBridge/README.md](XInputBridge/README.md).
+```
+msbuild DMF\Dmf.sln /t:DmfU /p:Configuration=Release /p:Platform=x64
+msbuild driver\dshidmini.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SignMode=Off /p:SolutionDir=<repo-root>\
+```
 
-### Building
+Then test-sign `dshidmini.dll`, regenerate the catalog with `inf2cat`, and sign the `.cat`.
 
-From the repo root, run `build.cmd` or open `dshidmini.sln` in Visual Studio. Driver and bridge build steps are in [driver/README.md](driver/README.md) and [XInputBridge/README.md](XInputBridge/README.md).
+## Credits
 
-## Licensing
-
-This solution contains **BSD-3-Clause** and other licensed components; see the individual `LICENSE` files. Community project, not affiliated with Sony Interactive Entertainment Inc. "PlayStation", "PSP", "PS2", "PS one", "DUALSHOCK", and "SIXAXIS" are registered trademarks of Sony Interactive Entertainment Inc.
-
-## Documentation
-
-[Project page](https://docs.nefarius.at/projects/DsHidMini/) — user guides, HID modes, installation.
-
-## Installation
-
-Pre-built binaries and instructions: [releases](https://github.com/nefarius/DsHidMini/releases). Installation steps: [How to Install](https://docs.nefarius.at/projects/DsHidMini/v3/How-to-Install/).
-
-## Support
-
-[Community support guidelines](https://docs.nefarius.at/Community-Support/).
-
-## Sponsors
-
-[<img src="https://raw.githubusercontent.com/devicons/devicon/master/icons/jetbrains/jetbrains-original.svg" title="JetBrains ReSharper" alt="JetBrains" width="120" height="120"/>](https://www.jetbrains.com/resharper/)
-
-## Sources & credits
-
-- **Related:** [ScpToolkit](https://github.com/nefarius/ScpToolkit), [FireShock](https://github.com/nefarius/FireShock), [AirBender](https://github.com/nefarius/AirBender), [WireShock](https://github.com/nefarius/WireShock), [EmuController](https://github.com/FirstPlatoLV/EmuController), [USB_Host_Shield_2.0 PS3 Info](https://github.com/felis/USB_Host_Shield_2.0/wiki/PS3-Information#USB)
-- **Dependencies:** [DMF](https://github.com/microsoft/DMF), [cJSON](https://github.com/DaveGamble/cJSON), [HIDAPI](https://github.com/libusb/hidapi)
-- **References:** [Eleccelerator DualShock 3](http://eleccelerator.com/wiki/index.php?title=DualShock_3), [HID Usage Tables](https://usb.org/sites/default/files/documents/hut1_12v2.pdf), [The HID Page](http://janaxelson.com/hidpage.htm), [CircumSpector/Research Sony DS3](https://github.com/CircumSpector/Research/tree/master/Sony%20DualShock%203), [linux hid-sony](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-sony.c)
-- **DevOps:** [GitHub Actions](https://github.com/features/actions), [NUKE](https://nuke.build/)
+- **[Nefarius Software Solutions](https://github.com/nefarius)** — the DsHidMini driver and the
+  entire DS3-on-Windows stack. This repo is only a small fix on top of their work.
+- Root-cause analysis & fix by [@Cybertiron](https://github.com/Cybertiron).
