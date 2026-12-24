@@ -2,6 +2,8 @@
 
 [![Buy Me A Coffee](https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=%E2%98%95&slug=cybertiron&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff)](https://buymeacoffee.com/cybertiron)
 
+*Nobody has bought me a coffee yet. Be the first to change that!* ☕
+
 A one-line patch to [**nefarius/DsHidMini**](https://github.com/nefarius/DsHidMini) that makes
 **DualShock 3 / SIXAXIS rumble work over Bluetooth**, plus a ready-to-install prebuilt driver so
 you don't have to set up the WDK/EWDK yourself.
